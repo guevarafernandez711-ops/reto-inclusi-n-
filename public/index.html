@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reto Inclusión | Multijugador</title><script src="/socket.io/socket.io.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:linear-gradient(135deg,#312e81,#2563eb 55%,#0f766e);font-family:system-ui,sans-serif;color:#172554;display:grid;place-items:center;padding:16px}
+.card{width:min(850px,100%);background:#fff;border-radius:24px;padding:clamp(20px,4vw,36px);box-shadow:0 20px 60px #0f172a55}
+header{text-align:center;background:#172554;color:#fff;border-radius:18px;padding:16px;margin-bottom:22px}header h1{margin:0;font-size:clamp(1.7rem,5vw,2.5rem)}header p{margin:6px 0 0;color:#dbeafe}
+h2{font-size:clamp(1.3rem,3vw,2rem);line-height:1.3}.muted{color:#64748b;line-height:1.5}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+button,input{font:inherit;border-radius:12px;padding:14px;border:0}button{cursor:pointer;font-weight:800;background:#2563eb;color:#fff}button:disabled{opacity:.5;cursor:default}.yellow{background:#facc15;color:#172554}.soft{background:#e2e8f0;color:#172554}input{width:100%;border:2px solid #cbd5e1;margin:7px 0 14px}
+.panel{background:#eff6ff;border-radius:16px;padding:18px;margin:14px 0}.pin{font-size:clamp(2.5rem,10vw,4.5rem);font-weight:950;letter-spacing:.12em;text-align:center;color:#4f46e5}
+.hidden{display:none!important}.answers button{text-align:left;min-height:72px}.answers button:nth-child(1){background:#2563eb}.answers button:nth-child(2){background:#db2777}.answers button:nth-child(3){background:#d97706}.answers button:nth-child(4){background:#15803d}
+.list{display:grid;gap:8px}.person{background:#f1f5f9;border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;gap:10px}.status{font-weight:750;color:#475569}.feedback{padding:14px;border-radius:12px;background:#dcfce7;color:#166534;margin-top:12px;line-height:1.5}
+@media(max-width:560px){.grid{grid-template-columns:1fr}.card{padding:18px}}
+</style></head><body><main class="card">
+<header><h1>🌍 RETO INCLUSIÓN</h1><p>Quiz multijugador · 1.º de Integración Social</p></header>
+<section id="home">
+<h2>¡Jugamos en equipo!</h2><p class="muted">Elige si vas a dirigir la partida desde la pantalla del aula o participar desde un móvil.</p>
+<div class="grid"><button class="yellow" onclick="show('teacherSetup')">👩‍🏫 Crear partida</button><button onclick="show('joinSetup')">📱 Unirme con PIN</button></div>
+</section>
+<section id="teacherSetup" class="hidden"><h2>Crear partida</h2><label>Nombre del docente</label><input id="teacherName" placeholder="Ej. Profe Ana" maxlength="22"><button class="yellow" onclick="createRoom()">Crear PIN de acceso</button><button class="soft" onclick="show('home')">Volver</button></section>
+<section id="joinSetup" class="hidden"><h2>Unirse a una partida</h2><label>PIN de 6 cifras</label><input id="pinInput" inputmode="numeric" maxlength="6" placeholder="123456"><label>Tu nombre o equipo</label><input id="playerName" maxlength="22" placeholder="Ej. Equipo Arcoíris"><button onclick="joinRoom()">Entrar al juego</button><button class="soft" onclick="show('home')">Volver</button><p id="joinError" class="muted"></p></section>
+<section id="teacherLobby" class="hidden"><h2>📲 ¡Que se unan los participantes!</h2><p class="muted">En sus móviles deben abrir la misma dirección web y elegir «Unirme con PIN».</p><div class="panel"><div class="muted" style="text-align:center">PIN DE LA PARTIDA</div><div class="pin" id="pinDisplay"></div></div><h3>Participantes (<span id="playerCount">0</span>)</h3><div id="lobbyPlayers" class="list"></div><p class="muted">Cuando esté todo el grupo, inicia el reto.</p><button class="yellow" onclick="startGame()">🚀 Comenzar</button></section>
+<section id="playerLobby" class="hidden"><h2>¡Ya estás dentro! 🎉</h2><div class="panel"><div class="pin" style="font-size:2rem" id="joinedPin"></div><p id="joinedName" style="text-align:center"></p></div><p class="status">Espera a que el docente inicie la partida. Mantén esta pantalla abierta.</p></section>
+<section id="teacherGame" class="hidden"><div class="status" id="teacherCounter"></div><h2 id="teacherQuestion"></h2><div class="grid answers" id="teacherAnswers"></div><div class="panel"><strong>Respuestas recibidas:</strong> <span id="answeredCount">0</span> / <span id="totalPlayers">0</span><div id="livePlayers" class="list" style="margin-top:10px"></div></div><button class="yellow" id="nextBtn" onclick="nextQuestion()">Siguiente pregunta ➜</button></section>
+<section id="playerGame" class="hidden"><div class="status" id="playerCounter"></div><h2 id="playerQuestion"></h2><div class="grid answers" id="playerAnswers"></div><p id="playerStatus" class="status">Elige tu respuesta.</p><div id="playerFeedback" class="feedback hidden"></div><p class="muted">Tu puntuación: <strong id="myScore">0</strong></p></section>
+<section id="results" class="hidden"><h2>🏆 Clasificación final</h2><p class="muted">¡Gracias por participar y construir una sociedad más inclusiva!</p><div id="finalBoard" class="list"></div><button class="soft" onclick="location.reload()">Volver al inicio</button></section>
+<p id="globalError" class="muted"></p></main>
+<script>
+const socket=io();let role=null,roomCode=null,myScore=0,lastState=null,activePlayerQuestion=-1;
+function show(id){document.querySelectorAll("main section").forEach(s=>s.classList.add("hidden"));document.getElementById(id).classList.remove("hidden")}
+function createRoom(){role="teacher";socket.emit("createRoom",{teacherName:document.getElementById("teacherName").value})}
+function joinRoom(){role="player";document.getElementById("joinError").textContent="";socket.emit("joinRoom",{code:document.getElementById("pinInput").value,name:document.getElementById("playerName").value})}
+socket.on("created",d=>{roomCode=d.code;document.getElementById("pinDisplay").textContent=d.code;show("teacherLobby")});
+socket.on("joined",d=>{roomCode=d.code;document.getElementById("joinedPin").textContent="PIN "+d.code;document.getElementById("joinedName").textContent="Participas como "+d.name;show("playerLobby")});
+socket.on("joinError",m=>document.getElementById("joinError").textContent=m);
+socket.on("roomClosed",()=>{document.getElementById("globalError").textContent="La partida ha sido cerrada por el docente."});
+function startGame(){socket.emit("startGame")}
+function nextQuestion(){socket.emit("nextQuestion")}
+function renderPlayers(players,target){const el=document.getElementById(target);el.innerHTML="";players.forEach(p=>{const d=document.createElement("div");d.className="person";d.textContent=p.name;el.appendChild(d)})}
+socket.on("state",s=>{
+ lastState=s;
+ if(s.status==="lobby"){
+  if(role==="teacher"){document.getElementById("playerCount").textContent=s.players.length;renderPlayers(s.players,"lobbyPlayers");show("teacherLobby")}
+  return;
+ }
+ if(s.status==="question"){
+  if(role==="teacher"){
+   show("teacherGame");document.getElementById("teacherCounter").textContent=`Pregunta ${s.index+1} de ${s.total}`;
+   document.getElementById("teacherQuestion").textContent=s.question.text;
+   const box=document.getElementById("teacherAnswers");box.innerHTML="";
+   s.question.answers.forEach((a,i)=>{const b=document.createElement("button");b.textContent="ABCD"[i]+" · "+a;b.disabled=true;box.appendChild(b)});
+   document.getElementById("answeredCount").textContent=s.players.filter(p=>p.answered).length;
+   document.getElementById("totalPlayers").textContent=s.players.length;
+   renderPlayers(s.players.map(p=>({name:p.name+(p.answered?" ✓":" · pensando")})),"livePlayers");
+   document.getElementById("nextBtn").textContent=s.index===s.total-1?"Ver clasificación final 🏆":"Siguiente pregunta ➜";
+  }else if(role==="player"){
+   show("playerGame");document.getElementById("playerCounter").textContent=`Pregunta ${s.index+1} de ${s.total}`;
+   document.getElementById("playerQuestion").textContent=s.question.text;
+   if(activePlayerQuestion!==s.index){
+    activePlayerQuestion=s.index;
+    const box=document.getElementById("playerAnswers");box.innerHTML="";
+    s.question.answers.forEach((a,i)=>{const b=document.createElement("button");b.textContent="ABCD"[i]+" · "+a;b.onclick=()=>sendAnswer(i);box.appendChild(b)});
+    document.getElementById("playerStatus").textContent="Elige tu respuesta.";
+    document.getElementById("playerFeedback").classList.add("hidden");
+   }
+  }
+  return;
+ }
+ if(s.status==="finished"){show("results");const board=document.getElementById("finalBoard");board.innerHTML="";
+  s.leaderboard.forEach((p,i)=>{const d=document.createElement("div");d.className="person";d.textContent=`${i+1}. ${p.name} — ${p.score} puntos`;board.appendChild(d)});
+ }
+});
+function sendAnswer(i){document.querySelectorAll("#playerAnswers button").forEach(b=>b.disabled=true);document.getElementById("playerStatus").textContent="Respuesta enviada. Espera al resto del grupo.";socket.emit("answer",{choice:i})}
+socket.on("answerResult",r=>{myScore=r.score;document.getElementById("myScore").textContent=myScore;const f=document.getElementById("playerFeedback");f.classList.remove("hidden");f.textContent=(r.correct?"¡Correcto! +1.000 puntos. ":"Esta vez no. ")+r.explanation});
+</script></body></html>
